@@ -16,7 +16,7 @@ const TOTAL_LAPS = 3;
 const curve = makeCurve();
 const track = sampleTrack(curve);
 const { scene, sun } = makeScene();
-buildEnvironment(scene);
+buildEnvironment(scene, track);
 buildTrackMeshes(scene, track);
 const renderer = makeRenderer(document.getElementById('app'));
 const chase = makeChaseCamera();

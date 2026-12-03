@@ -279,12 +279,35 @@ export function buildTrackMeshes(scene, track) {
   banner.position.set(start.p.x, 5.4, start.p.z);
   banner.rotation.y = Math.atan2(start.tan.x, start.tan.z);
   group.add(banner);
+  // "SENJA CIRCUIT" lettering on both faces of the banner
+  const bannerTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = 1024; c.height = 96;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffd23f'; g.fillRect(0, 0, 1024, 96);
+    g.fillStyle = '#1a0d00'; g.font = 'bold 58px sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText('SENJA CIRCUIT', 512, 52);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.7 });
+  for (const side of [1, -1]) {
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_HALF * 2 + 2.4, 1.1), bannerMat);
+    face.position.set(
+      start.p.x + start.tan.x * side * 0.21, 5.4,
+      start.p.z + start.tan.z * side * 0.21,
+    );
+    face.rotation.y = Math.atan2(start.tan.x * side, start.tan.z * side);
+    group.add(face);
+  }
 
   scene.add(group);
   return group;
 }
 
-export function buildEnvironment(scene) {
+export function buildEnvironment(scene, track) {
   // --- sunset sky dome ---
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(1400, 24, 16),
@@ -397,5 +420,170 @@ export function buildEnvironment(scene) {
     mesh.scale.set(s, s * 0.7, s);
     mesh.position.set(x, 0.4, z);
     scene.add(mesh);
+  }
+
+  // --- distant hills: dark silhouettes ringing the horizon (not over the sea) ---
+  const hillMat = new THREE.MeshStandardMaterial({ color: 0x4a2f4d, roughness: 1 });
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI * (0.15 + i * 0.085) + (rnd() - 0.5) * 0.12;
+    const r = 1000 + rnd() * 160;
+    const x = Math.cos(a) * r;
+    const z = Math.sin(a) * r * 0.8;
+    if (x > 300) continue;
+    const hill = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), hillMat);
+    hill.scale.set(200 + rnd() * 130, 34 + rnd() * 26, 150 + rnd() * 90);
+    hill.position.set(x, -6, z);
+    scene.add(hill);
+  }
+
+  // --- clouds: soft pink flats high in the sky ---
+  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffd9c0, transparent: true, opacity: 0.42, fog: false });
+  for (let i = 0; i < 8; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = 420 + rnd() * 520;
+    const cloud = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), cloudMat);
+    cloud.scale.set(70 + rnd() * 60, 13 + rnd() * 9, 34 + rnd() * 20);
+    cloud.position.set(Math.cos(a) * r, 260 + rnd() * 120, Math.sin(a) * r * 0.8);
+    scene.add(cloud);
+  }
+
+  // --- main-straight grandstand (south side, outside the loop) + crowd ---
+  // The straight runs along x at z ≈ +157; the loop interior is to the north,
+  // so the grandstand sits further south, facing the track.
+  const gsMat = new THREE.MeshStandardMaterial({ color: 0xcfc8b8, roughness: 0.9 });
+  const gsDark = new THREE.MeshStandardMaterial({ color: 0x8a8578, roughness: 0.9 });
+  const ROWS = 10;
+  for (let i = 0; i < ROWS; i++) {
+    const row = new THREE.Mesh(new THREE.BoxGeometry(200, 0.9, 2.0), i % 2 ? gsDark : gsMat);
+    row.position.set(-60, 0.45 + i * 0.9, 172 + i * 2.2);
+    scene.add(row);
+  }
+  // roof canopy on poles
+  const gsRoof = new THREE.Mesh(new THREE.BoxGeometry(206, 0.35, 26), new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.7 }));
+  gsRoof.position.set(-60, 11.4, 182);
+  scene.add(gsRoof);
+  const poleGeo = new THREE.CylinderGeometry(0.25, 0.25, 11.4, 6);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x333338, roughness: 0.6, metalness: 0.4 });
+  for (const px of [-155, -95, -35, 25]) {
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.set(px, 5.7, 192);
+    scene.add(pole);
+  }
+  // crowd: instanced coloured dots seated on the rows
+  const crowdGeo = new THREE.BoxGeometry(0.55, 0.75, 0.55);
+  const crowdMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+  const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, 260);
+  const cm = new THREE.Matrix4();
+  const crowdColors = [0xff6b5e, 0x4ecdc4, 0xffd23f, 0x9b59d0, 0xffffff, 0x3f8f3a, 0x2a6f8f];
+  const cc = new THREE.Color();
+  for (let i = 0; i < 260; i++) {
+    const row = Math.floor(rnd() * ROWS);
+    cm.makeTranslation(-155 + rnd() * 190, 1.25 + row * 0.9, 172 + row * 2.2);
+    crowd.setMatrixAt(i, cm);
+    crowd.setColorAt(i, cc.setHex(crowdColors[Math.floor(rnd() * crowdColors.length)]));
+  }
+  scene.add(crowd);
+
+  // --- pit building on the inside of the main straight ---
+  const pit = new THREE.Mesh(
+    new THREE.BoxGeometry(200, 7, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.85 }),
+  );
+  pit.position.set(-60, 3.5, 132);
+  scene.add(pit);
+  const pitRoof = new THREE.Mesh(
+    new THREE.BoxGeometry(204, 0.4, 14),
+    new THREE.MeshStandardMaterial({ color: 0x2a2a30, roughness: 0.7 }),
+  );
+  pitRoof.position.set(-60, 7.2, 132);
+  scene.add(pitRoof);
+  // garage doors facing the track
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x2a2f38, roughness: 0.6, metalness: 0.4 });
+  for (let i = 0; i < 10; i++) {
+    const door = new THREE.Mesh(new THREE.BoxGeometry(12, 5, 0.3), doorMat);
+    door.position.set(-150 + i * 20, 2.5, 138.1);
+    scene.add(door);
+  }
+
+  // --- flag poles along the main straight ---
+  const flagPoleGeo = new THREE.CylinderGeometry(0.09, 0.09, 9, 6);
+  const flagColors = [0xffd23f, 0xffffff, 0xff5533];
+  for (let i = 0; i < 6; i++) {
+    const x = -240 + i * 60;
+    const pole = new THREE.Mesh(flagPoleGeo, poleMat);
+    pole.position.set(x, 4.5, 171);
+    scene.add(pole);
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.8, 1.1),
+      new THREE.MeshStandardMaterial({ color: flagColors[i % 3], roughness: 0.8, side: THREE.DoubleSide }),
+    );
+    flag.position.set(x + 0.95, 8.3, 171);
+    flag.rotation.y = (rnd() - 0.5) * 0.6;
+    scene.add(flag);
+  }
+
+  // --- floodlight poles at the ends of the straight ---
+  const flPoleGeo = new THREE.CylinderGeometry(0.15, 0.2, 13, 6);
+  const flHeadMat = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.6, metalness: 0.4 });
+  const flLampMat = new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffe9a0, emissiveIntensity: 1.4 });
+  for (const [fx, fz, face] of [[-250, 170, 1], [70, 170, 1], [-250, 144, -1], [70, 144, -1]]) {
+    const pole = new THREE.Mesh(flPoleGeo, poleMat);
+    pole.position.set(fx, 6.5, fz);
+    scene.add(pole);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.7, 0.4), flHeadMat);
+    head.position.set(fx, 13.2, fz);
+    scene.add(head);
+    for (const lx of [-1.1, 0, 1.1]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.55, 0.1), flLampMat);
+      lamp.position.set(fx + lx, 13.2, fz + face * 0.25);
+      scene.add(lamp);
+    }
+  }
+
+  // --- corner furniture: tire stacks + paved runoff outside the corner ---
+  // track is available here, so place them from the spline itself.
+  if (track) {
+    const tireGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.32, 12);
+    const tireDark = new THREE.MeshStandardMaterial({ color: 0x14141a, roughness: 0.95 });
+    const tireWhite = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.9 });
+    const spots = [0.22, 0.55, 0.88]; // Turn 1, S-curves/hairpin, final corner
+    const tireSpots = [];
+    const runoffMat = new THREE.MeshStandardMaterial({ color: 0x9a9a92, roughness: 1 });
+    for (const f of spots) {
+      const s = f * track.length;
+      const fr = pointAt(track, s);
+      // turn direction: sign of the cross product of tangents now and ahead
+      const t0 = fr.tan;
+      const t1 = pointAt(track, s + 30).tan;
+      const crossY = t0.z * t1.x - t0.x * t1.z;
+      const outside = crossY > 0 ? -1 : 1; // centre of curvature is on the turn side
+      // paved runoff outside the corner
+      const runoff = new THREE.Mesh(new THREE.PlaneGeometry(26, 16), runoffMat);
+      runoff.rotation.x = -Math.PI / 2;
+      runoff.rotation.z = -Math.atan2(fr.tan.x, fr.tan.z);
+      runoff.position.set(
+        fr.p.x + fr.nor.x * outside * (ROAD_HALF + 13), 0.03,
+        fr.p.z + fr.nor.z * outside * (ROAD_HALF + 13),
+      );
+      scene.add(runoff);
+      // tire stacks on both sides of the corner entry
+      for (const side of [-1, 1]) {
+        const bx = fr.p.x + fr.nor.x * side * (ROAD_HALF + 5);
+        const bz = fr.p.z + fr.nor.z * side * (ROAD_HALF + 5);
+        for (let k = 0; k < 4; k++) tireSpots.push([bx, 0.16 + k * 0.32, bz, k === 3]);
+      }
+    }
+    const tires = new THREE.InstancedMesh(tireGeo, tireDark, tireSpots.length);
+    const tiresW = new THREE.InstancedMesh(tireGeo, tireWhite, tireSpots.filter((t) => t[3]).length);
+    const tm = new THREE.Matrix4();
+    let wi = 0;
+    tireSpots.forEach(([x, y, z, white], i) => {
+      tm.makeTranslation(x, y, z);
+      if (white) tiresW.setMatrixAt(wi++, tm);
+      else tires.setMatrixAt(i - wi, tm);
+    });
+    tires.count = tireSpots.length - wi;
+    tiresW.count = wi;
+    scene.add(tires, tiresW);
   }
 }
