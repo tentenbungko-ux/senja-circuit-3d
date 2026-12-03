@@ -79,6 +79,31 @@ export function nearestIndex(track, x, z) {
   return best;
 }
 
+// --- scene-placement sanity helpers (exported so they can be unit-checked) ---
+// A tree/bush only belongs where it can never read as "in the middle of the
+// circuit": OUTSIDE the closed loop AND at least `minDist` from the road
+// centreline. The old radial scatter put palms 7 m from the asphalt and
+// even inside the loop, which is exactly what the audit caught.
+export function distToCentreline(track, x, z) {
+  const i = nearestIndex(track, x, z);
+  const dx = track.pts[i].x - x, dz = track.pts[i].z - z;
+  return Math.hypot(dx, dz);
+}
+
+export function insideLoop(track, x, z) {
+  const { pts, count } = track;
+  let inside = false;
+  for (let i = 0, j = count - 1; i < count; j = i++) {
+    const xi = pts[i].x, zi = pts[i].z, xj = pts[j].x, zj = pts[j].z;
+    if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi) + xi)) inside = !inside;
+  }
+  return inside;
+}
+
+export function legalTreeSpot(track, x, z, minDist = 50) {
+  return !insideLoop(track, x, z) && distToCentreline(track, x, z) >= minDist;
+}
+
 // Signed progress of a car: given its previous s and current position, return
 // the new s. Uses the nearest sample, unwrapped so laps count forward only.
 export function advanceS(track, prevS, x, z) {
@@ -220,7 +245,7 @@ export function buildTrackMeshes(scene, track) {
       const n = normals[i], p = pts[i];
       const bx = p.x + n.x * side * (ROAD_HALF + 2.2);
       const bz = p.z + n.z * side * (ROAD_HALF + 2.2);
-      wallPos.set([bx, 0, bz], i * 6);
+      wallPos.set([bx, -0.2, bz], i * 6); // base sunk into the sand: no floating wall
       wallPos.set([bx, 1.1, bz], i * 6 + 3);
     }
     const wg = new THREE.BufferGeometry();
@@ -253,12 +278,17 @@ export function buildTrackMeshes(scene, track) {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
+  const lineGeo = new THREE.PlaneGeometry(ROAD_HALF * 2, 4);
+  lineGeo.rotateX(-Math.PI / 2); // bake the flat orientation into the geometry
   const line = new THREE.Mesh(
-    new THREE.PlaneGeometry(ROAD_HALF * 2, 4),
+    lineGeo,
     new THREE.MeshStandardMaterial({ map: checker, roughness: 0.9 }),
   );
-  line.rotation.x = -Math.PI / 2;
-  line.rotation.z = -Math.atan2(start.tan.x, start.tan.z);
+  // Yaw so the strip's long edge is exactly perpendicular to the road:
+  // after the baked rotateX, local +X is the strip width, and rotation.y
+  // maps +X to (cos, 0, -sin), which must equal the road normal (-tz, 0, tx).
+  // (The old Euler rotation.x + rotation.z skewed the line by 58 deg.)
+  line.rotation.y = Math.atan2(-start.tan.x, -start.tan.z);
   line.position.set(start.p.x, 0.05, start.p.z);
   group.add(line);
   // gantry posts + banner
@@ -349,16 +379,14 @@ export function buildEnvironment(scene, track) {
   sea.rotation.x = -Math.PI / 2;
   sea.position.set(750, -0.4, 0);
   scene.add(sea);
-  // wet sand strip between beach and sea
-  const wet = new THREE.Mesh(
-    new THREE.PlaneGeometry(60, 1800),
-    new THREE.MeshStandardMaterial({ color: 0xc08a52, roughness: 0.6 }),
-  );
-  wet.rotation.x = -Math.PI / 2;
-  wet.position.set(290, -0.1, 0);
-  scene.add(wet);
+  // (no wet-sand strip: the old one ran north-south straight through the
+  // infield and overlapped the road edge on the east side)
 
-  // --- palm trees (instanced trunks + fronds) ---
+  // --- palm trees: small clusters FAR outside the circuit only ---
+  // Cluster centres are rejection-sampled against the track geometry
+  // (outside the loop, >= 70 m from the centreline), then each tree is
+  // validated again (>= 50 m, i.e. 42 m clear of the asphalt edge).
+  // No tree can ever stand in the infield or beside the road again.
   const trunkGeo = new THREE.CylinderGeometry(0.35, 0.6, 9, 6);
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7a5230, roughness: 1 });
   const frondGeo = new THREE.ConeGeometry(2.6, 5.5, 5);
@@ -366,13 +394,24 @@ export function buildEnvironment(scene, track) {
   const treeSpots = [];
   let seed = 1234567;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  for (let i = 0; i < 90; i++) {
+  const clusterCentres = [];
+  let guard = 0;
+  while (clusterCentres.length < 9 && guard++ < 500) {
     const a = rnd() * Math.PI * 2;
-    const r = 260 + rnd() * 420;
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r * 0.8;
-    if (x > 250) continue; // keep the sea side open
-    treeSpots.push([x, z]);
+    const r = 430 + rnd() * 280;
+    const cx = Math.cos(a) * r;
+    const cz = Math.sin(a) * r * 0.8;
+    if (cx > 250) continue; // keep the sea side open
+    if (legalTreeSpot(track, cx, cz, 70)) clusterCentres.push([cx, cz]);
+  }
+  for (const [cx, cz] of clusterCentres) {
+    const n = 4 + Math.floor(rnd() * 4); // 4-7 trees per cluster
+    for (let k = 0; k < n; k++) {
+      const x = cx + (rnd() - 0.5) * 36;
+      const z = cz + (rnd() - 0.5) * 36;
+      if (x > 250) continue;
+      if (legalTreeSpot(track, x, z, 50)) treeSpots.push([x, z]);
+    }
   }
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpots.length);
   const fronds = new THREE.InstancedMesh(frondGeo, frondMat, treeSpots.length);
@@ -389,21 +428,8 @@ export function buildEnvironment(scene, track) {
   });
   scene.add(trunks, fronds);
 
-  // --- beach umbrellas near the sea ---
-  const umbPoleGeo = new THREE.CylinderGeometry(0.12, 0.12, 3.4, 6);
-  const umbMat = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.9 });
-  const umbTopGeo = new THREE.ConeGeometry(2.6, 1.1, 8);
-  const umbColors = [0xff6b5e, 0x4ecdc4, 0xffd23f, 0x9b59d0];
-  for (let i = 0; i < 8; i++) {
-    const x = 265 + (i % 2) * 18;
-    const z = -320 + i * 90;
-    const pole = new THREE.Mesh(umbPoleGeo, umbMat);
-    pole.position.set(x, 1.7, z);
-    scene.add(pole);
-    const top = new THREE.Mesh(umbTopGeo, new THREE.MeshStandardMaterial({ color: umbColors[i % 4], roughness: 0.85 }));
-    top.position.set(x, 3.8, z);
-    scene.add(top);
-  }
+  // (no beach umbrellas: the old ones stood in the infield, one 11.6 m from
+  // the asphalt — umbrellas do not belong inside a racetrack)
 
   // --- scattered rocks / bushes ---
   const rockGeo = new THREE.IcosahedronGeometry(1.6, 0);
@@ -415,6 +441,7 @@ export function buildEnvironment(scene, track) {
     const r = 300 + rnd() * 380;
     const x = Math.cos(a) * r, z = Math.sin(a) * r * 0.8;
     if (x > 240) continue;
+    if (!legalTreeSpot(track, x, z, 40)) continue; // outside the loop, clear of the road
     const mesh = new THREE.Mesh(i % 2 ? rockGeo : bushGeo, i % 2 ? rockMat : bushMat);
     const s = 0.7 + rnd() * 1.6;
     mesh.scale.set(s, s * 0.7, s);
@@ -449,28 +476,47 @@ export function buildEnvironment(scene, track) {
 
   // --- main-straight grandstand (south side, outside the loop) + crowd ---
   // The straight runs along x at z ≈ +157; the loop interior is to the north,
-  // so the grandstand sits further south, facing the track.
+  // so the grandstand sits further south, facing the track. Built like a
+  // real stand: a solid base plinth, stepped seating rows that abut with no
+  // gaps, solid end walls, and a roof carried on columns at the FRONT and
+  // the back with a fascia board — never a floating slab.
   const gsMat = new THREE.MeshStandardMaterial({ color: 0xcfc8b8, roughness: 0.9 });
   const gsDark = new THREE.MeshStandardMaterial({ color: 0x8a8578, roughness: 0.9 });
-  const ROWS = 10;
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x333338, roughness: 0.6, metalness: 0.4 });
+  const GS_X = -60, GS_W = 200, GS_Z0 = 172, ROWS = 10;
+  // solid base plinth under the whole stand (nothing floats)
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(GS_W, 1.0, 26), gsDark);
+  plinth.position.set(GS_X, 0.5, 183);
+  scene.add(plinth);
+  // stepped seating: each row 1.0 m higher and 2.4 m further back than the last
   for (let i = 0; i < ROWS; i++) {
-    const row = new THREE.Mesh(new THREE.BoxGeometry(200, 0.9, 2.0), i % 2 ? gsDark : gsMat);
-    row.position.set(-60, 0.45 + i * 0.9, 172 + i * 2.2);
+    const row = new THREE.Mesh(new THREE.BoxGeometry(GS_W, 1.1, 2.4), i % 2 ? gsDark : gsMat);
+    row.position.set(GS_X, 0.55 + i * 1.0, GS_Z0 + i * 2.4);
     scene.add(row);
   }
-  // roof canopy on poles
-  const gsRoof = new THREE.Mesh(new THREE.BoxGeometry(206, 0.35, 26), new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.7 }));
-  gsRoof.position.set(-60, 11.4, 182);
+  // solid end walls so the stepped profile reads as one building
+  for (const ex of [GS_X - GS_W / 2 - 0.5, GS_X + GS_W / 2 + 0.5]) {
+    const endWall = new THREE.Mesh(new THREE.BoxGeometry(1, 10.2, 26), gsDark);
+    endWall.position.set(ex, 5.1, 183);
+    scene.add(endWall);
+  }
+  // roof canopy on columns, front AND back, with a fascia board on its edge
+  const gsRoof = new THREE.Mesh(new THREE.BoxGeometry(GS_W + 6, 0.3, 27), new THREE.MeshStandardMaterial({ color: 0xffd23f, roughness: 0.7 }));
+  gsRoof.position.set(GS_X, 11.6, 183);
   scene.add(gsRoof);
-  const poleGeo = new THREE.CylinderGeometry(0.25, 0.25, 11.4, 6);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x333338, roughness: 0.6, metalness: 0.4 });
-  for (const px of [-155, -95, -35, 25]) {
-    const pole = new THREE.Mesh(poleGeo, poleMat);
-    pole.position.set(px, 5.7, 192);
-    scene.add(pole);
+  const fascia = new THREE.Mesh(new THREE.BoxGeometry(GS_W + 6, 0.9, 0.2), poleMat);
+  fascia.position.set(GS_X, 11.15, 169.6);
+  scene.add(fascia);
+  const colGeo = new THREE.CylinderGeometry(0.3, 0.3, 11.6, 8);
+  for (const cx of [-140, -60, 20]) {
+    for (const cz of [170.5, 195.5]) {
+      const col = new THREE.Mesh(colGeo, poleMat);
+      col.position.set(cx, 5.8, cz);
+      scene.add(col);
+    }
   }
   // crowd: instanced coloured dots seated on the rows
-  const crowdGeo = new THREE.BoxGeometry(0.55, 0.75, 0.55);
+  const crowdGeo = new THREE.BoxGeometry(0.6, 0.8, 0.6);
   const crowdMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
   const crowd = new THREE.InstancedMesh(crowdGeo, crowdMat, 260);
   const cm = new THREE.Matrix4();
@@ -478,7 +524,7 @@ export function buildEnvironment(scene, track) {
   const cc = new THREE.Color();
   for (let i = 0; i < 260; i++) {
     const row = Math.floor(rnd() * ROWS);
-    cm.makeTranslation(-155 + rnd() * 190, 1.25 + row * 0.9, 172 + row * 2.2);
+    cm.makeTranslation(GS_X - 95 + rnd() * 190, 1.5 + row * 1.0, GS_Z0 + row * 2.4);
     crowd.setMatrixAt(i, cm);
     crowd.setColorAt(i, cc.setHex(crowdColors[Math.floor(rnd() * crowdColors.length)]));
   }
@@ -505,11 +551,13 @@ export function buildEnvironment(scene, track) {
     scene.add(door);
   }
 
-  // --- flag poles along the main straight ---
+  // --- flag poles along the main straight, clear of the grandstand span ---
+  // (three of the old poles stood 1 m in front of the seating rows)
   const flagPoleGeo = new THREE.CylinderGeometry(0.09, 0.09, 9, 6);
   const flagColors = [0xffd23f, 0xffffff, 0xff5533];
-  for (let i = 0; i < 6; i++) {
-    const x = -240 + i * 60;
+  const flagXs = [-260, -215, -170, 60, 130, 200];
+  for (let i = 0; i < flagXs.length; i++) {
+    const x = flagXs[i];
     const pole = new THREE.Mesh(flagPoleGeo, poleMat);
     pole.position.set(x, 4.5, 171);
     scene.add(pole);
@@ -526,7 +574,10 @@ export function buildEnvironment(scene, track) {
   const flPoleGeo = new THREE.CylinderGeometry(0.15, 0.2, 13, 6);
   const flHeadMat = new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 0.6, metalness: 0.4 });
   const flLampMat = new THREE.MeshStandardMaterial({ color: 0xfff2c0, emissive: 0xffe9a0, emissiveIntensity: 1.4 });
-  for (const [fx, fz, face] of [[-250, 170, 1], [70, 170, 1], [-250, 144, -1], [70, 144, -1]]) {
+  // floodlights moved out to ~20 m from the centreline: the old south poles
+  // stood 11.6 m out, one of them 24 m from the start line, looming over
+  // the cover shot like a random black stick
+  for (const [fx, fz, face] of [[-250, 178, 1], [70, 178, 1], [-250, 140, -1], [70, 140, -1]]) {
     const pole = new THREE.Mesh(flPoleGeo, poleMat);
     pole.position.set(fx, 6.5, fz);
     scene.add(pole);
@@ -546,32 +597,38 @@ export function buildEnvironment(scene, track) {
     const tireGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.32, 12);
     const tireDark = new THREE.MeshStandardMaterial({ color: 0x14141a, roughness: 0.95 });
     const tireWhite = new THREE.MeshStandardMaterial({ color: 0xe8e2d4, roughness: 0.9 });
-    const spots = [0.22, 0.55, 0.88]; // Turn 1, S-curves/hairpin, final corner
+    const spots = [0.34, 0.55, 0.88]; // Turn 1, S-curves/hairpin, final corner
+    // (0.22 sat on the main straight, where "outside of the corner" is
+    // meaningless — the runoff landed on the pit side of the straight)
     const tireSpots = [];
     const runoffMat = new THREE.MeshStandardMaterial({ color: 0x9a9a92, roughness: 1 });
     for (const f of spots) {
       const s = f * track.length;
       const fr = pointAt(track, s);
-      // turn direction: sign of the cross product of tangents now and ahead
+      // Outside of the corner = away from the centre of curvature.
+      // crossY > 0 is a left turn: centre on the left, outside on the
+      // right, and the track normal points to the right of travel, so
+      // outside = +1 there (and -1 for a right turn). The old sign was
+      // inverted and put the runoff on the INSIDE of the corners.
       const t0 = fr.tan;
       const t1 = pointAt(track, s + 30).tan;
       const crossY = t0.z * t1.x - t0.x * t1.z;
-      const outside = crossY > 0 ? -1 : 1; // centre of curvature is on the turn side
-      // paved runoff outside the corner
-      const runoff = new THREE.Mesh(new THREE.PlaneGeometry(26, 16), runoffMat);
-      runoff.rotation.x = -Math.PI / 2;
-      runoff.rotation.z = -Math.atan2(fr.tan.x, fr.tan.z);
+      const outside = crossY > 0 ? 1 : -1;
+      // paved runoff outside the corner: baked flat, yawed so its long
+      // side runs along the road (the old Euler yaw skewed it up to 140 deg)
+      const runoffGeo = new THREE.PlaneGeometry(26, 16);
+      runoffGeo.rotateX(-Math.PI / 2);
+      const runoff = new THREE.Mesh(runoffGeo, runoffMat);
+      runoff.rotation.y = Math.atan2(-fr.tan.z, fr.tan.x);
       runoff.position.set(
         fr.p.x + fr.nor.x * outside * (ROAD_HALF + 13), 0.03,
         fr.p.z + fr.nor.z * outside * (ROAD_HALF + 13),
       );
       scene.add(runoff);
-      // tire stacks on both sides of the corner entry
-      for (const side of [-1, 1]) {
-        const bx = fr.p.x + fr.nor.x * side * (ROAD_HALF + 5);
-        const bz = fr.p.z + fr.nor.z * side * (ROAD_HALF + 5);
-        for (let k = 0; k < 4; k++) tireSpots.push([bx, 0.16 + k * 0.32, bz, k === 3]);
-      }
+      // tire stacks on the OUTSIDE of the corner entry only, in the runoff
+      const bx = fr.p.x + fr.nor.x * outside * (ROAD_HALF + 5);
+      const bz = fr.p.z + fr.nor.z * outside * (ROAD_HALF + 5);
+      for (let k = 0; k < 4; k++) tireSpots.push([bx, 0.16 + k * 0.32, bz, k === 3]);
     }
     const tires = new THREE.InstancedMesh(tireGeo, tireDark, tireSpots.length);
     const tiresW = new THREE.InstancedMesh(tireGeo, tireWhite, tireSpots.filter((t) => t[3]).length);
