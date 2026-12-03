@@ -1,7 +1,11 @@
 # Senja Circuit 3D
 
+[![make.fun · best-racing-game-20261202-2000](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
+[![rank](https://make.fun/badge/best-racing-game-20261202-2000/tentenbungko-ux/senja-circuit-3d/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000/leaderboard)
+[![reward](https://make.fun/badge/best-racing-game-20261202-2000/tentenbungko-ux/senja-circuit-3d/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
+
 A 3D chase-camera sunset racer built with three.js for the
-[make.fun](https://make.fun) **best-racing-game-20261202-2000** bounty
+[make.fun](https://make.fun/bounty/best-racing-game-20261202-2000) **best-racing-game-20261202-2000** bounty
 ("Make the best racing game").
 
 Race 3 laps around a flowing coastal circuit at sunset — one long main
