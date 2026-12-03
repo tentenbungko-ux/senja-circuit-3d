@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senja Circuit 3D — a sunset coast race</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #2a1608; font-family: 'Trebuchet MS', Verdana, sans-serif; }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; }
+  .hud { position: absolute; color: #fff; text-shadow: 0 2px 4px rgba(0,0,0,.7); user-select: none; pointer-events: none; }
+  .panel { background: rgba(10, 8, 20, .62); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 8px 14px; }
+  #lapBox { top: 14px; left: 14px; font-weight: bold; }
+  #lapBox .lap { font-size: 26px; color: #ffd23f; letter-spacing: 1px; }
+  #lapBox .pos { font-size: 22px; color: #7dff9a; margin-left: 12px; }
+  #lapBox .time { font-size: 15px; color: #e8e8e8; margin-top: 2px; }
+  #timesBox { top: 14px; right: 14px; font-size: 15px; text-align: right; }
+  #timesBox b { color: #ffd23f; }
+  #speedBox { bottom: 16px; left: 16px; }
+  #speedBox .num { font-size: 52px; font-weight: bold; line-height: 1; color: #fff; }
+  #speedBox .unit { font-size: 16px; color: #ffd23f; margin-left: 6px; }
+  #speedBar { width: 190px; height: 8px; background: rgba(255,255,255,.25); border-radius: 4px; margin-top: 6px; overflow: hidden; }
+  #speedFill { height: 100%; width: 0%; background: linear-gradient(90deg, #ffd23f, #ff5533); }
+  #mapBox { bottom: 16px; right: 16px; padding: 6px; }
+  #mapBox canvas { display: block; }
+  #lights { top: 18%; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; }
+  .light { width: 54px; height: 54px; border-radius: 50%; background: #331111; border: 3px solid rgba(255,255,255,.35); }
+  .light.on { background: #ff2222; box-shadow: 0 0 26px 8px rgba(255,40,40,.8); }
+  .light.go { background: #22dd44; box-shadow: 0 0 26px 8px rgba(40,255,90,.8); }
+  #banner { top: 32%; left: 50%; transform: translateX(-50%); font-size: 44px; font-weight: bold; color: #ffd23f; letter-spacing: 3px; display: none; }
+  #title { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(180deg, rgba(20,8,30,.25), rgba(20,8,30,.78)); pointer-events: auto; }
+  #title h1 { font-size: 64px; margin: 0; color: #ffd23f; letter-spacing: 4px; text-shadow: 0 4px 18px rgba(0,0,0,.8); }
+  #title h2 { font-size: 22px; margin: 10px 0 0; color: #ffe9b0; font-weight: normal; letter-spacing: 2px; }
+  #title p { font-size: 17px; color: #fff; margin: 26px 0 0; }
+  #title .keys { font-size: 14px; color: #cfc4ff; margin-top: 10px; }
+  #startBtn { pointer-events: auto; margin-top: 28px; font-size: 20px; font-weight: bold; letter-spacing: 2px; color: #1a0d00; background: #ffd23f; border: none; border-radius: 12px; padding: 14px 34px; cursor: pointer; box-shadow: 0 6px 22px rgba(0,0,0,.5); }
+  #startBtn:hover { background: #ffe27a; }
+  #results { inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; background: rgba(10,6,20,.72); pointer-events: auto; }
+  #results h1 { font-size: 52px; color: #ffd23f; margin: 0; letter-spacing: 3px; }
+  #results .rows { margin-top: 18px; font-size: 20px; line-height: 1.9; background: rgba(0,0,0,.45); padding: 14px 30px; border-radius: 12px; }
+  #results .rows .me { color: #7dff9a; font-weight: bold; }
+  #results p { color: #ddd; margin-top: 18px; }
+  #muteBtn { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); pointer-events: auto; background: rgba(10,8,20,.62); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: 14px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="lapBox" class="hud panel hidden"><span class="lap">LAP 1/3</span><span class="pos">POS 4/4</span><div class="time">00:00.000</div></div>
+<div id="timesBox" class="hud panel hidden">BEST <b>--:--.---</b><br>LAST <b>--:--.---</b></div>
+<div id="speedBox" class="hud panel hidden"><span class="num">0</span><span class="unit">km/h</span><div id="speedBar"><div id="speedFill"></div></div></div>
+<div id="mapBox" class="hud panel hidden"><canvas id="minimap" width="220" height="150"></canvas></div>
+<div id="lights" class="hud hidden"><div class="light"></div><div class="light"></div><div class="light"></div></div>
+<div id="banner" class="hud">GO!</div>
+<button id="muteBtn" class="hidden">Sound: ON</button>
+<div id="title" class="hud">
+  <h1>SENJA CIRCUIT</h1>
+  <h2>3D &middot; a sunset race on the coast</h2>
+  <p>3 laps &middot; 4 cars &middot; beat Kirana, Bimo and Sinta</p>
+  <button id="startBtn">START RACE</button>
+  <div class="keys">Drive: Arrow keys or WASD &nbsp;&middot;&nbsp; Brake: Down / S &nbsp;&middot;&nbsp; Restart: R &nbsp;&middot;&nbsp; Camera: C</div>
+</div>
+<div id="results" class="hud">
+  <h1 id="resultsTitle">FINISH</h1>
+  <div class="rows" id="resultsRows"></div>
+  <p>Press R or click to race again</p>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
